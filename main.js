@@ -326,7 +326,7 @@ function extensionFromMimeType(mimetype) {
         'audio/webm': 'webm'
     };
 
-    return mimeExtensions[mimetype] || 'bin';
+    return mimeExtensions[baseMimeType] || 'bin';
 }
 
 async function downloadAudioMessage(message) {
