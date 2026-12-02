@@ -17,6 +17,9 @@ const MQTT_PASSWORD = process.env.MQTT_PASSWORD;
 
 const TOPIC_INPUT = 'bot/entrada';
 const TOPIC_OUTPUT = 'bot/saida';
+const TOPIC_STATE_TV = 'bot/estado/tv';
+
+const WHATSAPP_NOTIFICATION_CHAT_ID = process.env.WHATSAPP_NOTIFICATION_CHAT_ID;
 
 const AUDIO_DIR = path.join(__dirname, 'audio');
 fs.mkdirSync(AUDIO_DIR, { recursive: true });
@@ -61,6 +64,20 @@ mqttClient.on('connect', () => {
             console.log('Assinado no tópico:', TOPIC_OUTPUT);
         }
     });
+
+    mqttClient.subscribe(TOPIC_STATE_TV, error => {
+        if (error) {
+            console.error(
+                'Erro ao assinar bot/estado/tv:',
+                error
+            );
+        } else {
+            console.log(
+                'Assinado no tópico:',
+                TOPIC_STATE_TV
+            );
+        }
+    });
 });
 
 mqttClient.on('reconnect', () => {
@@ -103,7 +120,7 @@ client.on('message_create', message => {
  * e envia para o WhatsApp.
  */
 mqttClient.on('message', async (topic, payload) => {
-    if (topic !== TOPIC_OUTPUT) {
+    if (topic !== TOPIC_OUTPUT && topic !== TOPIC_STATE_TV) {
         return;
     }
 
@@ -111,6 +128,32 @@ mqttClient.on('message', async (topic, payload) => {
         const data = JSON.parse(payload.toString());
 
         console.log('Mensagem recebida no MQTT:', data);
+
+        if (topic === TOPIC_STATE_TV) {
+            if (!WHATSAPP_NOTIFICATION_CHAT_ID) {
+                console.error('WHATSAPP_NOTIFICATION_CHAT_ID não foi configurado.');
+                return;
+            }
+
+            if (data.entity_id !== 'media_player.sala_de_estar_32_semp_roku_tv') {
+                console.error('Entidade não autorizada para notificação:', data.entity_id);
+                return;
+            }
+
+            const state = data.new_state || 'desconhecido';
+
+            const source = data.source ? ` Fonte: ${data.source}.` : '';
+
+            const notification = `A TV da sala está agora em "${state}".` + source;
+
+            const chatId = normalizeChatId(WHATSAPP_NOTIFICATION_CHAT_ID);
+
+            await client.sendMessage(chatId, notification);
+
+            console.log('Notificação de estado da TV enviada para:', chatId);
+
+            return;
+        }
 
         if (!data.to || !data.text) {
             console.error('Payload inválido. Esperado: { to, text }');
@@ -163,7 +206,7 @@ client.on('message', async message => {
         .replace(/\D/g, '');
 
     // Pegar LID do numero
-    console.log('sender:', JSON.stringify(sender));
+    //console.log('sender:', JSON.stringify(sender));
 
     if (!sender) {
         console.log(
