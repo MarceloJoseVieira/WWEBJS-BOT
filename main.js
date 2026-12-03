@@ -15,9 +15,98 @@ const MQTT_URL = process.env.MQTT_URL || 'mqtt://localhost:1883';
 const MQTT_USER = process.env.MQTT_USER;
 const MQTT_PASSWORD = process.env.MQTT_PASSWORD;
 
+const HA_URL = (process.env.HA_URL || '').replace(/\/+$/, '');
+const HA_TOKEN = process.env.HA_TOKEN || '';
+
 const TOPIC_INPUT = 'bot/entrada';
 const TOPIC_OUTPUT = 'bot/saida';
 const TOPIC_STATE_TV = 'bot/estado/tv';
+const TOPIC_AGENT_STATUS = 'bot/agente/status';
+
+const AGENT_STATUS_MAX_AGE_MS = Number(
+    process.env.AGENT_STATUS_MAX_AGE_MS || 60_000
+);
+
+let lastAgentStatus = {
+    status: 'unknown',
+    timestamp: null
+};
+
+function isAgentOnline() {
+    if (
+        lastAgentStatus.status !== 'online' ||
+        !lastAgentStatus.timestamp
+    ) {
+        return false;
+    }
+
+    const timestamp = Date.parse(lastAgentStatus.timestamp);
+
+    if (!Number.isFinite(timestamp)) {
+        return false;
+    }
+
+    const age = Date.now() - timestamp;
+
+    return age >= 0 && age <= AGENT_STATUS_MAX_AGE_MS;
+}
+
+const FALLBACK_COMMANDS = new Map([
+    [
+        '/ligar tv',
+        {
+            script: 'script.ligar_tv_e_abrir_globoplay',
+            response: 'Comando direto enviado: ligando a TV e abrindo o Globoplay.'
+        }
+    ],
+    [
+        '/desligar tv',
+        {
+            script: 'script.desligar_tv_da_sala',
+            response: 'Comando direto enviado: desligando a TV da sala.'
+        }
+    ]
+]);
+
+async function executeHomeAssistantScript(scriptEntityId) {
+    if (!HA_URL || !HA_TOKEN) {
+        throw new Error(
+            'HA_URL ou HA_TOKEN não configurado no WWEBJS-BOT.'
+        );
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+        controller.abort();
+    }, 15_000);
+
+    try {
+        const response = await fetch(
+            `${HA_URL}/api/services/script/turn_on`,
+            {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${HA_TOKEN}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    entity_id: scriptEntityId
+                }),
+                signal: controller.signal
+            }
+        );
+
+        if (!response.ok) {
+            const details = await response.text();
+
+            throw new Error(
+                `Home Assistant HTTP ${response.status}: ${details}`
+            );
+        }
+    } finally {
+        clearTimeout(timeout);
+    }
+}
 
 const WHATSAPP_NOTIFICATION_CHAT_ID = process.env.WHATSAPP_NOTIFICATION_CHAT_ID;
 
@@ -78,6 +167,21 @@ mqttClient.on('connect', () => {
             );
         }
     });
+
+    mqttClient.subscribe(TOPIC_AGENT_STATUS, error => {
+        if (error) {
+            console.error(
+                'Erro ao assinar o status do agente:',
+                error
+            );
+        } else {
+            console.log(
+                'Assinado no tópico:',
+                TOPIC_AGENT_STATUS
+            );
+        }
+    });
+
 });
 
 mqttClient.on('reconnect', () => {
@@ -120,6 +224,35 @@ client.on('message_create', message => {
  * e envia para o WhatsApp.
  */
 mqttClient.on('message', async (topic, payload) => {
+
+    if (topic === TOPIC_AGENT_STATUS) {
+        try {
+            const status = JSON.parse(payload.toString());
+
+            lastAgentStatus = {
+                status: status.status,
+                timestamp: status.timestamp || null
+            };
+
+            console.log(
+                'Status do agente recebido:',
+                lastAgentStatus
+            );
+
+            console.log(
+                'Agente disponível:',
+                isAgentOnline()
+            );
+        } catch (error) {
+            console.error(
+                'Status inválido recebido do agente:',
+                error.message
+            );
+        }
+
+        return;
+    }
+
     if (topic !== TOPIC_OUTPUT && topic !== TOPIC_STATE_TV) {
         return;
     }
@@ -317,8 +450,43 @@ client.on('message', async message => {
         return;
     }
 
-    if (text.toLowerCase() === 'ping') {
+    const normalizedCommand = text.toLowerCase();
+
+    if (normalizedCommand === 'ping') {
         client.sendMessage(message.from, 'pong');
+        return;
+    }
+
+    const fallbackCommand =
+        FALLBACK_COMMANDS.get(normalizedCommand);
+
+    if (fallbackCommand && !isAgentOnline()) {
+        try {
+            await executeHomeAssistantScript(
+                fallbackCommand.script
+            );
+
+            await client.sendMessage(
+                message.from,
+                fallbackCommand.response
+            );
+
+            console.log(
+                'Comando de fallback executado:',
+                normalizedCommand
+            );
+        } catch (error) {
+            console.error(
+                'Erro ao executar fallback:',
+                error.message
+            );
+
+            await client.sendMessage(
+                message.from,
+                'Não foi possível executar o comando diretamente no Home Assistant.'
+            );
+        }
+
         return;
     }
 
