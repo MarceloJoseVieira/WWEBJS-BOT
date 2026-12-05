@@ -1,3 +1,11 @@
+"""
+Transcrição local de mensagens de áudio recebidas pelo WWEBJS-BOT.
+
+O script recebe o caminho de um arquivo de áudio como argumento,
+transcreve o conteúdo em português usando faster-whisper e imprime
+somente o texto transcrito no stdout.
+"""
+
 import sys
 from pathlib import Path
 

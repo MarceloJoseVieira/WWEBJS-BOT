@@ -32,6 +32,9 @@ let lastAgentStatus = {
     timestamp: null
 };
 
+/**
+ * Verifica se o agente está online.
+ */
 function isAgentOnline() {
     if (
         lastAgentStatus.status !== 'online' ||
@@ -68,6 +71,9 @@ const FALLBACK_COMMANDS = new Map([
     ]
 ]);
 
+/**
+ * Executa um script autorizado por meio da API REST do Home Assistant.
+ */
 async function executeHomeAssistantScript(scriptEntityId) {
     if (!HA_URL || !HA_TOKEN) {
         throw new Error(
@@ -143,6 +149,9 @@ const mqttOptions = {
 
 const mqttClient = mqtt.connect(MQTT_URL, mqttOptions);
 
+/**
+ * Ao conectar, o bot assina todos os tópicos de entrada necessários.
+ */
 mqttClient.on('connect', () => {
     console.log('Conectado ao MQTT:', MQTT_URL);
 
@@ -184,18 +193,31 @@ mqttClient.on('connect', () => {
 
 });
 
+/**
+ * Informa tentativas de reconexão ao broker MQTT.
+ */
 mqttClient.on('reconnect', () => {
     console.log('Tentando reconectar ao MQTT...');
 });
 
+/**
+ * Registra erros do cliente MQTT.
+ */
 mqttClient.on('error', error => {
     console.error('Erro MQTT:', error.message);
 });
 
+/**
+ * Inicializa o cliente WhatsApp com autenticação local persistente.
+ */
+const WHATSAPP_AUTH_PATH =
+    process.env.WHATSAPP_AUTH_PATH ||
+    path.join(__dirname, '.wwebjs_auth');
+
 const client = new Client({
     authStrategy: new LocalAuth({
         clientId: 'WABot',
-        dataPath: '/home/marcelo/Documents/BTI/2026.2/TCIOT/.wwebjs_auth'
+        dataPath: WHATSAPP_AUTH_PATH
     }),
 
     puppeteer: {
@@ -207,19 +229,28 @@ const client = new Client({
     }
 });
 
+/**
+ * Indica que o WhatsApp terminou a inicialização e pode enviar mensagens.
+ */
 client.on('ready', () => {
     console.log('WhatsApp conectado!');
 });
 
+/**
+ * Exibe o QR Code para autenticação inicial da sessão do WhatsApp.
+ */
 client.on('qr', qr => {
     qrcode.generate(qr, {small: true});
 });
 
+/**
+ * Registra mensagens criadas pelo cliente para fins de acompanhamento local.
+ */
 client.on('message_create', message => {
     console.log(message.body);
 });
 
-/*
+/**
  * Recebe mensagens do agente/Home Assistant no tópico bot/saida
  * e envia para o WhatsApp.
  */
@@ -303,6 +334,9 @@ mqttClient.on('message', async (topic, payload) => {
     }
 });
 
+/**
+ * Executa o transcritor Python para converter áudio em texto.
+ */
 async function transcribeAudio(filePath) {
     const { stdout } = await execFileAsync(
         TRANSCRIPTION_PYTHON,
@@ -328,7 +362,7 @@ async function transcribeAudio(filePath) {
     return text;
 }
 
-/*
+/**
  * Recebe mensagens dos usuários no WhatsApp
  * e publica no tópico bot/entrada para o agente LLM.
  */
@@ -361,7 +395,7 @@ client.on('message', async message => {
         return;
     }
 
-    /*
+    /**
      * Mensagem de áudio:
      * baixa, transcreve localmente e publica o texto no MQTT.
      */
@@ -437,7 +471,7 @@ client.on('message', async message => {
         }
     }
 
-    /*
+    /**
      * Mensagem de texto
      */
     const text = String(message.body || '').trim();
@@ -519,6 +553,9 @@ client.on('message', async message => {
     );
 });
 
+/**
+ * Converte MIME de áudio em uma extensão segura para o arquivo temporário.
+ */
 function extensionFromMimeType(mimetype) {
     const baseMimeType = String(mimetype)
         .toLowerCase()
@@ -540,6 +577,9 @@ function extensionFromMimeType(mimetype) {
     return mimeExtensions[baseMimeType] || 'bin';
 }
 
+/**
+ * Baixa e salva uma mídia de áudio recebida pelo WhatsApp.
+ */
 async function downloadAudioMessage(message) {
     if (!message.hasMedia) {
         return null;
